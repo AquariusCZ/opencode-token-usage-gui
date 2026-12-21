@@ -15,7 +15,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
-      - run: npm run build
+      - run: npm run check
       - name: Check committed bundle is current
-        run: git diff --exit-code -- dist
+        run: git diff --exit-code -- gui

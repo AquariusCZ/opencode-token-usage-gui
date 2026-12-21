@@ -1,0 +1,11 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "token-usage-gui"
+name = "Token Usage"
+version = "0.4.0"
+contract = "1.22"
+entry = "init.js"
+description = "Per-turn token, cache and cost footer for OpenCode Desktop"
+capabilities = ["network"]
+
+[[stores]]
+name = "fx"

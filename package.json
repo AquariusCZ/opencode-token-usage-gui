@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "opencode-token-usage-gui",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Per-turn token, cache and cost footer for OpenCode Desktop.",
   "type": "module",
   "license": "MIT",
@@ -25,12 +25,11 @@
   ],
   "exports": {
     ".": "./index.js",
-    "./gui-experimental": "./dist/gui-experimental.cjs"
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "files": [
     "index.js",
-    "dist",
-    "assets",
+    "gui",
     "README.md",
     "README.zh-CN.md",
     "CHANGELOG.md",
@@ -41,12 +40,15 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test",
-    "check": "npm run build && npm test",
+    "check": "npm run build && npm run typecheck && npm test",
     "prepublishOnly": "npm run check"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2"
+    "@opencode/plugin": "2.6.6",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3"
   },
   "engines": {
     "node": ">=20"
