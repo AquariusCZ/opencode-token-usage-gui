@@ -7,6 +7,7 @@ const {
   buildSessionSummary,
   cardModel,
   createFormatters,
+  familyTotals,
   lineText,
   mergeMessages,
   needsFullReload,
@@ -505,7 +506,7 @@ test("turnSpanFor treats updated as completion time", () => {
   assert.equal(turnSpanFor(messages, "a1"), 25)
 })
 
-test("buildSessionSummary folds the info ledger and child tokens into the summary", () => {
+test("buildSessionSummary folds the info ledger and family tokens into the summary", () => {
   const transcript = summarizeTranscript([
     user("u1", 1),
     assistant(
@@ -519,25 +520,14 @@ test("buildSessionSummary folds the info ledger and child tokens into the summar
     tokens: { input: 100, output: 20, reasoning: 5, cache: { read: 50, write: 4 } },
     cost: 0.01,
   }
-  const children = [
-    {
-      id: "c1",
-      parentID: "s1",
-      tokens: { input: 10, output: 5, reasoning: 1, cache: { read: 2, write: 1 } },
-      cost: 0.02,
-    },
-    {
-      id: "c2",
-      parentID: "s1",
-      tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
-      cost: 0.03,
-    },
-  ]
+  const family = {
+    tokens: { input: 11, output: 6, reasoning: 1, cache: { read: 2, write: 1 } },
+    cost: 0.05,
+  }
   const summary = buildSessionSummary(transcript, {
     info,
-    children,
-    childrenComplete: true,
-    sessionCost: 0.25,
+    family,
+    familyComplete: true,
     complete: true,
   })
 
@@ -552,19 +542,19 @@ test("buildSessionSummary folds the info ledger and child tokens into the summar
     total: 200,
   })
   assert.ok(Math.abs(summary.cacheHitRate - (52 / 168) * 100) < 1e-9)
-  assert.equal(summary.cost, 0.25)
+  assert.ok(Math.abs(summary.cost - 0.06) < 1e-12)
   assert.equal(summary.requests, 1)
   assert.equal(summary.turns, 1)
   assert.equal(summary.durationMs, 1)
   assert.equal(summary.partial, false)
 })
 
-test("buildSessionSummary accepts child ledgers with partial token fields", () => {
+test("buildSessionSummary accepts family ledgers with partial token fields and a missing family", () => {
   const summary = buildSessionSummary(summarizeTranscript([]), {
     info: { tokens: { input: 1 } },
-    children: [{ tokens: { output: 2 } }, { tokens: { cache: { read: 3 } } }, { tokens: null }],
+    family: { tokens: { output: 2, cache: { read: 3 } } },
     complete: true,
-    childrenComplete: true,
+    familyComplete: true,
   })
 
   assert.deepEqual(summary.totals, {
@@ -576,9 +566,27 @@ test("buildSessionSummary accepts child ledgers with partial token fields", () =
     total: 6,
   })
   assert.equal(summary.partial, false)
+
+  const noFamily = buildSessionSummary(summarizeTranscript([]), {
+    info: { tokens: { input: 1 } },
+    family: null,
+    complete: true,
+  })
+  assert.equal(noFamily.totals.total, 1)
+  assert.equal(noFamily.totals.input, 1)
+  assert.equal(noFamily.partial, true)
+
+  const noFamilyTokens = buildSessionSummary(summarizeTranscript([]), {
+    info: { tokens: { input: 1 } },
+    family: { tokens: null, cost: 0 },
+    complete: true,
+    familyComplete: true,
+  })
+  assert.equal(noFamilyTokens.totals.total, 1)
+  assert.equal(noFamilyTokens.partial, false)
 })
 
-test("buildSessionSummary keeps transcript totals when info has no token ledger", () => {
+test("buildSessionSummary keeps transcript totals and cost when info has no ledger", () => {
   const transcript = summarizeTranscript([
     user("u1", 1),
     assistant(
@@ -587,32 +595,30 @@ test("buildSessionSummary keeps transcript totals when info has no token ledger"
       { cost: 0.001, created: 2, completed: 3 },
     ),
   ])
-  const children = [
-    {
-      tokens: { input: 500, output: 500, reasoning: 0, cache: { read: 0, write: 0 } },
-      cost: 0.5,
-    },
-  ]
+  const family = {
+    tokens: { input: 500, output: 500, reasoning: 0, cache: { read: 0, write: 0 } },
+    cost: 0.5,
+  }
 
-  const childOnly = buildSessionSummary(transcript, {
+  const familyOnly = buildSessionSummary(transcript, {
     info: null,
-    children,
+    family,
     complete: true,
-    childrenComplete: true,
+    familyComplete: true,
   })
-  assert.equal(childOnly.totals.total, 10)
-  assert.equal(childOnly.totals.input, 3)
-  assert.ok(Math.abs(childOnly.cost - 0.001) < 1e-12)
-  assert.equal(childOnly.partial, true)
+  assert.equal(familyOnly.totals.total, 10)
+  assert.equal(familyOnly.totals.input, 3)
+  assert.ok(Math.abs(familyOnly.cost - 0.001) < 1e-12)
+  assert.equal(familyOnly.partial, true)
 
   const withoutTokens = buildSessionSummary(transcript, {
     info: { cost: 0.004 },
-    children: [],
+    family: { cost: 0.002 },
     complete: true,
-    childrenComplete: true,
+    familyComplete: true,
   })
   assert.equal(withoutTokens.totals.total, 10)
-  assert.ok(Math.abs(withoutTokens.cost - 0.004) < 1e-12)
+  assert.ok(Math.abs(withoutTokens.cost - 0.006) < 1e-12)
   assert.equal(withoutTokens.partial, true)
 })
 
@@ -627,9 +633,9 @@ test("buildSessionSummary marks a zero info ledger complete without replacing to
   ])
   const summary = buildSessionSummary(transcript, {
     info: { tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 },
-    children: [],
+    family: { tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 },
     complete: true,
-    childrenComplete: true,
+    familyComplete: true,
   })
 
   assert.equal(summary.totals.total, 10)
@@ -637,29 +643,29 @@ test("buildSessionSummary marks a zero info ledger complete without replacing to
   assert.equal(summary.partial, false)
 })
 
-test("buildSessionSummary marks partial when pages or children are incomplete", () => {
+test("buildSessionSummary marks partial when pages or the family are incomplete", () => {
   const transcript = summarizeTranscript([])
   const info = { tokens: { input: 10, output: 10, reasoning: 0, cache: { read: 0, write: 0 } } }
-  const base = { info, children: [] }
+  const base = { info, family: { cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } } }
 
   assert.equal(buildSessionSummary(transcript, base).partial, true)
   assert.equal(buildSessionSummary(transcript, { ...base, complete: true }).partial, true)
-  assert.equal(buildSessionSummary(transcript, { ...base, childrenComplete: true }).partial, true)
+  assert.equal(buildSessionSummary(transcript, { ...base, familyComplete: true }).partial, true)
   assert.equal(
-    buildSessionSummary(transcript, { ...base, complete: true, childrenComplete: false }).partial,
+    buildSessionSummary(transcript, { ...base, complete: true, familyComplete: false }).partial,
     true,
   )
   assert.equal(
-    buildSessionSummary(transcript, { ...base, complete: false, childrenComplete: true }).partial,
+    buildSessionSummary(transcript, { ...base, complete: false, familyComplete: true }).partial,
     true,
   )
   assert.equal(
-    buildSessionSummary(transcript, { ...base, complete: true, childrenComplete: true }).partial,
+    buildSessionSummary(transcript, { ...base, complete: true, familyComplete: true }).partial,
     false,
   )
 })
 
-test("buildSessionSummary prefers sessionCost and falls back to info.cost plus children", () => {
+test("buildSessionSummary adds info.cost and family.cost and ignores sessionCost", () => {
   const transcript = summarizeTranscript([
     user("u1", 1),
     assistant(
@@ -669,28 +675,36 @@ test("buildSessionSummary prefers sessionCost and falls back to info.cost plus c
     ),
   ])
   const info = { cost: 0.01 }
-  const children = [{ cost: 0.02 }, { cost: 0.03 }, { cost: -5 }, { cost: Number.NaN }]
+  const family = { cost: 0.02 }
 
-  assert.equal(buildSessionSummary(transcript, { info, children, sessionCost: 0.5 }).cost, 0.5)
-  assert.equal(buildSessionSummary(transcript, { info, children, sessionCost: "0.3" }).cost, 0.3)
-  for (const sessionCost of [undefined, 0, Number.NaN, -1, Number.POSITIVE_INFINITY]) {
-    const summary = buildSessionSummary(transcript, { info, children, sessionCost })
-    assert.ok(Math.abs(summary.cost - 0.06) < 1e-12, String(sessionCost))
+  assert.ok(Math.abs(buildSessionSummary(transcript, { info, family }).cost - 0.03) < 1e-12)
+  assert.ok(
+    Math.abs(buildSessionSummary(transcript, { info, family, sessionCost: 0.5 }).cost - 0.03) < 1e-12,
+  )
+  assert.ok(
+    Math.abs(buildSessionSummary(transcript, { info: { cost: "0.01" }, family }).cost - 0.03) < 1e-12,
+  )
+  for (const bad of [-5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const summary = buildSessionSummary(transcript, { info, family: { cost: bad } })
+    assert.ok(Math.abs(summary.cost - 0.01) < 1e-12, String(bad))
   }
 
   const stale = buildSessionSummary(transcript, {
     info,
-    children,
-    sessionCost: 0.5,
+    family,
     complete: true,
-    childrenComplete: false,
+    familyComplete: false,
   })
-  assert.equal(stale.cost, 0.5)
+  assert.ok(Math.abs(stale.cost - 0.03) < 1e-12)
   assert.equal(stale.partial, true)
 
-  assert.equal(buildSessionSummary(transcript, { info: { cost: 0 }, children: [] }).cost, 0.001)
-  assert.equal(buildSessionSummary(transcript, { info: { cost: -2 }, children: [] }).cost, 0.001)
-  assert.equal(buildSessionSummary(transcript, { info: null, children: [] }).cost, 0.001)
+  assert.equal(buildSessionSummary(transcript, { info: { cost: 0 }, family: { cost: 0 } }).cost, 0.001)
+  assert.ok(
+    Math.abs(buildSessionSummary(transcript, { info: { cost: -2 }, family }).cost - 0.02) < 1e-12,
+  )
+  assert.equal(buildSessionSummary(transcript, { info: { cost: -2 }, family: { cost: 0 } }).cost, 0.001)
+  assert.equal(buildSessionSummary(transcript, { info: {}, family }).cost, 0.001)
+  assert.equal(buildSessionSummary(transcript, { info: null, family }).cost, 0.001)
 })
 
 test("buildSessionSummary clamps negatives and NaNs to zero", () => {
@@ -699,12 +713,13 @@ test("buildSessionSummary clamps negatives and NaNs to zero", () => {
       tokens: { input: -50, output: Number.NaN, reasoning: 3, cache: { read: -1, write: 2 } },
       cost: 0.5,
     },
-    children: [
-      { tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }, cost: -1 },
-    ],
+    family: {
+      tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+      cost: -1,
+    },
     sessionCost: Number.NaN,
     complete: true,
-    childrenComplete: true,
+    familyComplete: true,
   })
 
   assert.deepEqual(summary.totals, {
@@ -717,6 +732,130 @@ test("buildSessionSummary clamps negatives and NaNs to zero", () => {
   })
   assert.ok(Math.abs(summary.cost - 0.5) < 1e-12)
   assert.equal(summary.partial, false)
+})
+
+test("familyTotals sums every descendant at any depth and excludes unrelated sessions", () => {
+  const sessions = [
+    {
+      id: "root",
+      cost: 9,
+      tokens: { input: 900, output: 900, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
+    {
+      id: "c1",
+      parentID: "root",
+      cost: 0.1,
+      tokens: { input: 10, output: 2, reasoning: 1, cache: { read: 3, write: 4 } },
+    },
+    {
+      id: "c2",
+      parentID: "root",
+      cost: 0.2,
+      tokens: { input: 20, output: 5, reasoning: 0, cache: { read: 1, write: 0 } },
+    },
+    {
+      id: "g1",
+      parentID: "c1",
+      cost: 0.3,
+      tokens: { input: 30, output: 3, reasoning: 2, cache: { read: 5, write: 1 } },
+    },
+    {
+      id: "gg1",
+      parentID: "g1",
+      cost: 0.4,
+      tokens: { input: 40, output: 4, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
+    {
+      id: "other",
+      parentID: "other-root",
+      cost: 5,
+      tokens: { input: 500, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
+  ]
+  const result = familyTotals(sessions, "root")
+
+  assert.deepEqual([...result.ids].sort(), ["c1", "c2", "g1", "gg1"])
+  assert.equal(result.ids.has("root"), false)
+  assert.equal(result.count, 4)
+  assert.ok(Math.abs(result.cost - 1) < 1e-12)
+  assert.deepEqual(result.tokens, {
+    input: 100,
+    output: 14,
+    reasoning: 3,
+    cacheRead: 9,
+    cacheWrite: 5,
+    total: 131,
+  })
+})
+
+test("familyTotals defends against cycles, duplicates, shared parents and missing fields", () => {
+  const sessions = [
+    null,
+    "nope",
+    { parentID: "root", cost: 1, tokens: { input: 1 } },
+    { id: "a", parentID: "root", cost: 0.1, tokens: { input: 5 } },
+    { id: "a", parentID: "root", cost: 0.1, tokens: { input: 5 } },
+    { id: "b", parentID: "a" },
+    {
+      id: "c",
+      parentID: "b",
+      cost: -2,
+      tokens: { input: -5, output: 3, cache: { read: -2, write: 4 } },
+    },
+    { id: "root", parentID: "c", cost: 7, tokens: { input: 70 } },
+    { id: "d", parentID: "c", cost: Number.NaN, tokens: null },
+    { id: "shared", parentID: "root", cost: 0.01, tokens: { input: 1 } },
+    { id: "shared", parentID: "c", cost: 0.01, tokens: { input: 1 } },
+  ]
+  const result = familyTotals(sessions, "root")
+
+  assert.deepEqual([...result.ids].sort(), ["a", "b", "c", "d", "shared"])
+  assert.equal(result.count, 5)
+  assert.ok(Math.abs(result.cost - 0.11) < 1e-12)
+  assert.deepEqual(result.tokens, {
+    input: 6,
+    output: 3,
+    reasoning: 0,
+    cacheRead: 0,
+    cacheWrite: 4,
+    total: 13,
+  })
+})
+
+test("familyTotals returns empty totals for a leaf root or invalid input", () => {
+  const zero = {
+    input: 0,
+    output: 0,
+    reasoning: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    total: 0,
+  }
+  const empty = familyTotals([], "root")
+  assert.equal(empty.count, 0)
+  assert.equal(empty.ids.size, 0)
+  assert.equal(empty.cost, 0)
+  assert.deepEqual(empty.tokens, zero)
+
+  for (const input of [null, undefined, "nope", {}]) {
+    const result = familyTotals(input, "root")
+    assert.equal(result.count, 0)
+    assert.equal(result.ids.size, 0)
+    assert.equal(result.cost, 0)
+    assert.deepEqual(result.tokens, zero)
+  }
+
+  const selfParent = familyTotals([{ id: "root", parentID: "root", cost: 1 }], "root")
+  assert.equal(selfParent.count, 0)
+  assert.equal(selfParent.cost, 0)
+
+  const noRoot = familyTotals([{ id: "a", parentID: "root", cost: 1 }], "")
+  assert.equal(noRoot.count, 0)
+  assert.equal(noRoot.cost, 0)
+
+  const nullRoot = familyTotals([{ id: "a", parentID: "root", cost: 1 }], null)
+  assert.equal(nullRoot.count, 0)
+  assert.equal(nullRoot.cost, 0)
 })
 
 test("createFormatters formats ints and percents with one-decimal percent", () => {

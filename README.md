@@ -85,14 +85,15 @@ the numbers that actually change the bill.
   `popoverSide` selects the tooltip side (`"left"` by default, or `"right"`).
 - **Session summary as a composer pill.** Above the composer, a pill labelled `Session · …` (or `本次会话 · …` in
   a Chinese UI) appears once the session has usage. Token totals come from the session ledger —
-  `GET /api/session/{id}` `tokens` plus its child sessions' `tokens` — so they include title, compaction and
-  subagent usage. Cost prefers Desktop's live session cost (which already includes subagents) and falls back to
-  `info.cost` + child session costs. Click the pill to open the session details card in a host menu overlay:
-  composition bar, six-cell grid, turn/request/duration counts, a `loaded` marker and the rate line. There is no
-  pill before the session has usage.
-- **Honest about the window.** When message pagination (200 messages per page, up to 5 pages) or child-session
-  enumeration (direct children, paged, up to 6 pages) is incomplete, or when the session ledger is unavailable, the session
-  card shows `loaded` so you know the counts only cover what was loaded.
+  `GET /api/session/{id}` `tokens` plus every descendant session's `tokens` (the whole session family, at any depth)
+  — so they include title, compaction and subagent usage. Descendants are found locally from the project session
+  list (`GET /api/session?project={projectID}`, or `?directory={directory}` when there is no projectID; fallback:
+  direct child sessions) by following `parentID`. Cost is the session's own `info.cost` plus all descendant costs.
+  Click the pill to open the session details card in a host menu overlay: composition bar, six-cell grid,
+  turn/request/duration counts, a `loaded` marker and the rate line. There is no pill before the session has usage.
+- **Honest about the window.** When message pagination (200 messages per page, up to 5 pages), the project session
+  list (200 sessions per page, up to 5 pages; fallback: direct children, up to 6 pages) is incomplete, or when the
+  session ledger is unavailable, the session card shows `loaded` so you know the counts only cover what was loaded.
 - **Event-driven refresh with backoff.** The plugin reads the v2 server HTTP API and refreshes on relevant
   `session.*` events (whitelisted and throttled per session). Transient failures retry at 2 s, 5 s, 15 s and 60 s,
   and every tracked session refreshes when the server connection returns. There is no polling loop or animation
@@ -279,21 +280,24 @@ input + output + reasoning + cache.read + cache.write
   The host decides where the slot renders, at the end of the turn. A turn can still contain many model requests and
   tool loops.
 - **Session.** The composer pill shows the session ledger: `tokens` from `GET /api/session/{id}` plus the `tokens`
-  of its child sessions. That is a lifetime billed total — it includes title/compaction usage, reverted usage and
-  subagents — so it can exceed the sum of the per-turn footers. Cost prefers Desktop's live session cost (already
-  inclusive of subagents) and falls back to `info.cost` + each child session's cost. Turn count, request count and
-  duration come from the loaded transcript, with user-message boundaries; messages hidden by a revert boundary are
-  excluded from those transcript counts. Token totals stay on the ledger when it is available.
+  of every descendant session (the whole session family, at any depth). Descendants are found locally by following
+  `parentID` in the session list (`GET /api/session?project={projectID}&limit=200&order=desc`, or
+  `?directory={location.directory}` when there is no projectID; fallback: directly fetched child sessions). That is
+  a lifetime billed total — it includes title/compaction usage, reverted usage and subagents — so it can exceed the
+  sum of the per-turn footers. Cost is `info.cost` + every descendant session's `cost`; Desktop's live session cost
+  is not used (it can report the root session alone). Turn count, request count and duration come from the loaded
+  transcript, with user-message boundaries; messages hidden by a revert boundary are excluded from those transcript
+  counts. Token totals stay on the ledger when it is available.
 - **Cache hit rate** is `cache.read / (input + cache.read + cache.write)`. It describes how much of the prompt was
   served from cache.
-- **Cost** comes from the host's turn aggregate and the Desktop session cost (USD). CNY is a display conversion; it
-  is not a second billing source.
+- **Cost** comes from the host's turn aggregate and, for the session summary, `info.cost` plus descendant session
+  costs (USD). CNY is a display conversion; it is not a second billing source.
 - **Requests.** In the turn footer the request count is the host's `steps` for the turn. In the session card it
   counts assistant messages in the loaded transcript.
 - **Duration** is wall time. For a turn footer it is computed from the loaded session messages between that turn's
   user boundaries and is omitted until messages have loaded; for the session card it sums turns across the loaded
   transcript.
-- **`loaded`** appears in the session card when message pagination or child-session enumeration did not finish, or
+- **`loaded`** appears in the session card when message pagination or the session-family list did not finish, or
   when the session ledger is unavailable. The visible counts then cover only the loaded transcript.
 
 If a turn has no reported cost (free models, some providers), the cost is hidden and the token counts still show.
@@ -323,14 +327,19 @@ user message
    ⓘ icon button toggles the pinned state. Nothing is injected into or measured from the DOM.
 3. **Session summary.** On first sight of a session the plugin fetches its data and subscribes to `session.*`
    events. Whitelisted event types (plus `session.usage.*`, `session.revert.*`, `session.inbox.*`) schedule a
-   throttled refresh (400 ms per session); `session.deleted` drops the cached state; a reconnected server refreshes
-   all tracked sessions. Transient failures retry after 2 s, 5 s, 15 s and 60 s.
+   throttled refresh (400 ms per session); an event from a descendant session refreshes every tracked session whose
+   family contains that id, and `session.created` / `session.forked` refresh tracked sessions when no family
+   matched. `session.deleted` drops the cached state and refreshes families that contained the deleted id; a
+   reconnected server refreshes all tracked sessions. Transient failures retry after 2 s, 5 s, 15 s and 60 s.
 4. **Data.** It calls the v2 server HTTP API: `GET /api/session/{id}/message?limit=200&order=desc` and older pages
    through `cursor.next` (up to 5 pages), `GET /api/session/{id}` for the session ledger (`tokens`, `cost`,
-   `revert`), and `GET /api/session?parentID={id}&limit=200` for direct child sessions (paged, up to 6 pages).
-   Messages are reduced to `id`, `type`, `time`, `tokens` and `cost` before aggregation.
+   `revert`), and `GET /api/session?project={projectID}&limit=200&order=desc` for the project session list (paged
+   with `cursor.next`, up to 5 pages; falls back to `?directory={directory}`, then to
+   `GET /api/session?parentID={id}&limit=200` direct child sessions, up to 6 pages). Messages are reduced to `id`,
+   `type`, `time`, `tokens` and `cost` before aggregation.
 5. **Aggregation and pill.** `summarizeTranscript` folds loaded messages on user-message boundaries for turn,
-   request and duration counts; `buildSessionSummary` folds in the ledger tokens plus child tokens and the session
+   request and duration counts; `familyTotals` walks `parentID` links from the root to sum every descendant's
+   tokens and cost; `buildSessionSummary` folds in the ledger tokens plus family tokens and `info.cost` plus family
    cost; `turnSpanFor` computes a turn footer's wall time once messages are loaded. The composer pill
    (`ctx.AddComposerPill`, id `session-summary`, order 50) shows the `Session · …` line and opens the session
    details card through the host menu overlay. If totals are incomplete, the card shows `loaded`.
@@ -382,13 +391,14 @@ A turn can contain many assistant requests and tool loops. Per-message numbers l
 Use `detailed` if you want more metrics on the visible line.
 
 **Where is the total for the whole session?**
-The composer pill above the input shows it. It is the session ledger total across the session and its child
-sessions; click it to open the session details card with composition, six metrics, turns, requests and duration.
-Each turn footer shows that turn's share.
+The composer pill above the input shows it. It is the session ledger total across the whole session family — the
+session itself plus every descendant session (subagents at any depth), found by `parentID` in the project session
+list; click it to open the session details card with composition, six metrics, turns, requests and duration. Each
+turn footer shows that turn's share.
 
 **What does `loaded` mean in the session card?**
-It means the numbers are partial: message pagination or child-session enumeration hit its page limit, or the
-session ledger was unavailable. Turn, request and duration counts then cover only the loaded transcript.
+It means the numbers are partial: message pagination or the session-family list hit its page limit, or the session
+ledger was unavailable. Turn, request and duration counts then cover only the loaded transcript.
 
 **Can I see reasoning tokens?**
 Yes: set `detailed: true`, or open the details card. Reasoning is always in the card.
@@ -450,7 +460,7 @@ Ideas and PRs are welcome. If the plugin saves you a scroll, a star helps other 
 npm install
 npm run build      # src/desktop.ts -> gui/init.js (esbuild, cjs/es2021)
 npm run typecheck  # tsc --noEmit -p tsconfig.json (types from @opencode/plugin 2.6.6)
-npm test           # 74 tests, Node's built-in runner
+npm test           # 79 tests, Node's built-in runner
 npm run check      # build + typecheck + test
 ```
 
@@ -462,14 +472,14 @@ Layout:
 
 ```text
 src/core.cjs              pure aggregation and formatting (buildTurns and legacy helpers kept)
-src/desktop-core.cjs      0.4.0 pure logic: message paging/slimming, summarizeTranscript, turnSpanFor,
-                          buildSessionSummary, formatters, visible-line and card models
+src/desktop-core.cjs      0.4.x pure logic: message paging/slimming, summarizeTranscript, turnSpanFor,
+                          buildSessionSummary, familyTotals, formatters, visible-line and card models
 src/desktop.ts            GUI half: defineWindow, AddSlot(session.message.footer), AddComposerPill,
                           events, paging, retries, FX
 gui/plugin.toml           GUI plugin manifest (contract 1.22)
 gui/init.js               built bundle (committed)
 test/core.test.cjs        36 tests
-test/desktop-core.test.cjs 38 tests
+test/desktop-core.test.cjs 43 tests
 scripts/build.mjs         esbuild bundle
 tsconfig.json             typecheck config
 assets/mock.html          interactive illustrative mock

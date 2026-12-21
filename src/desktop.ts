@@ -33,8 +33,8 @@ type SessionState = {
   complete: boolean
   forceFull: boolean
   info: any
-  children: any[]
-  childrenComplete: boolean
+  familyIds: Set<string>
+  familyComplete: boolean
   summary: any
 }
 
@@ -44,6 +44,8 @@ const FX_TTL_MS = 24 * 60 * 60 * 1000
 const FX_TIMEOUT_SECONDS = 8
 const MESSAGE_LIMIT = 200
 const MESSAGE_PAGE_CAP = 5
+const PROJECT_LIMIT = 200
+const PROJECT_PAGE_CAP = 5
 const CHILD_LIMIT = 200
 const CHILD_PAGE_CAP = 6
 const MAX_SESSIONS = 24
@@ -202,8 +204,8 @@ export default plugin.defineWindow<Options>((ctx) => {
     complete: false,
     forceFull: false,
     info: null,
-    children: [],
-    childrenComplete: false,
+    familyIds: new Set<string>(),
+    familyComplete: false,
     summary: null,
   })
 
@@ -331,11 +333,52 @@ export default plugin.defineWindow<Options>((ctx) => {
           return { messages: all, complete }
         }
 
+        const fetchProjectSessions = async (
+          get: (path: string) => Promise<any>,
+          filter: string,
+        ): Promise<{ items: any[]; complete: boolean }> => {
+          // Project session list: one page usually holds the whole family.
+          const items: any[] = []
+          let complete = false
+          let cursor: string | null = null
+          for (let page = 0; page < PROJECT_PAGE_CAP; page += 1) {
+            const path =
+              cursor === null
+                ? `/api/session?${filter}&limit=${PROJECT_LIMIT}&order=desc`
+                : `/api/session?${filter}&limit=${PROJECT_LIMIT}&cursor=${encodeURIComponent(cursor)}`
+            const res = await get(path)
+            if (disposed) return { items, complete: false }
+            const ok = res && res.ok && res.json && Array.isArray(res.json.data)
+            if (!ok) {
+              if (page === 0) {
+                throw new Error(
+                  (res && (res.error || `HTTP ${res.status}`)) || "session list request failed",
+                )
+              }
+              return { items, complete: false }
+            }
+            const data = res.json.data
+            items.push(...data)
+            if (data.length < PROJECT_LIMIT) {
+              complete = true
+              break
+            }
+            const next =
+              res.json.cursor && typeof res.json.cursor.next === "string" ? res.json.cursor.next : null
+            if (!next) {
+              complete = true
+              break
+            }
+            cursor = next
+          }
+          return { items, complete }
+        }
+
         const fetchChildren = async (
           encoded: string,
           get: (path: string) => Promise<any>,
         ): Promise<{ children: any[]; complete: boolean }> => {
-          // 只统计直接子会话，不递归孙会话。
+          // Fallback when the project list is unavailable: direct child sessions only.
           const collected: any[] = []
           const seen = new Set<string>()
           let complete = true
@@ -377,10 +420,9 @@ export default plugin.defineWindow<Options>((ctx) => {
 
         const full = !state.loaded || state.forceFull || state.messages.length === 0
         if (state.forceFull) state.forceFull = false
-        const [msgRes, ires, childRes] = await Promise.all([
+        const [msgRes, ires] = await Promise.all([
           fetchMessages(encoded, get, full ? MESSAGE_PAGE_CAP : 1),
           get(`/api/session/${encoded}`),
-          fetchChildren(encoded, get),
         ])
         if (disposed) return
         if (full) {
@@ -397,21 +439,44 @@ export default plugin.defineWindow<Options>((ctx) => {
         if (ires && ires.ok && ires.json && ires.json.data != null) {
           state.info = ires.json.data
         }
-        if (!childRes.complete && state.children.length > 0) {
-          state.childrenComplete = false
-        } else {
-          state.children = childRes.children
-          state.childrenComplete = childRes.complete
-        }
         const info = state.info
+        let family: any = null
+        let familyIds = new Set<string>()
+        let familyComplete = false
+        const filter =
+          info && info.projectID
+            ? `project=${encodeURIComponent(info.projectID)}`
+            : info && info.location && info.location.directory
+              ? `directory=${encodeURIComponent(info.location.directory)}`
+              : null
+        if (filter) {
+          try {
+            const listed = await fetchProjectSessions(get, filter)
+            if (disposed) return
+            const ft = dc.familyTotals(listed.items, sessionId)
+            family = { cost: ft.cost, tokens: ft.tokens }
+            familyIds = ft.ids
+            familyComplete = listed.complete
+          } catch {
+            familyComplete = false
+          }
+        }
+        if (!family) {
+          const cr = await fetchChildren(encoded, get)
+          if (disposed) return
+          const ft = dc.familyTotals(cr.children, sessionId)
+          family = { cost: ft.cost, tokens: ft.tokens }
+          familyIds = ft.ids
+          familyComplete = cr.complete
+        }
+        state.familyIds = familyIds
+        state.familyComplete = familyComplete
         const revertId = info && info.revert && info.revert.messageID ? info.revert.messageID : undefined
         const transcript = dc.summarizeTranscript(state.messages, revertId)
-        const current = Sessions.Get(sessionId)
         state.summary = dc.buildSessionSummary(transcript, {
           info,
-          children: state.children,
-          childrenComplete: state.childrenComplete,
-          sessionCost: current ? current.cost : undefined,
+          family,
+          familyComplete,
           complete: state.complete,
         })
         state.loaded = true
@@ -673,14 +738,19 @@ export default plugin.defineWindow<Options>((ctx) => {
     const id = d.sessionID || d.sessionId || (d.session && d.session.id) || d.id
     if (type === "session.deleted") {
       if (id) {
-        sessions.delete(id)
-        const handle = timers.get(id)
-        if (handle !== undefined) {
-          clearTimeout(handle)
-          timers.delete(id)
+        if (sessions.has(id)) {
+          sessions.delete(id)
+          const handle = timers.get(id)
+          if (handle !== undefined) {
+            clearTimeout(handle)
+            timers.delete(id)
+          }
+          if (pinnedKey && pinnedKey.startsWith(id + ":")) pinnedKey = null
+          bump.Fire()
         }
-        if (pinnedKey && pinnedKey.startsWith(id + ":")) pinnedKey = null
-        bump.Fire()
+        for (const [sid, st] of sessions) {
+          if (st.familyIds && st.familyIds.has(id)) schedule(sid)
+        }
       }
       return
     }
@@ -688,7 +758,18 @@ export default plugin.defineWindow<Options>((ctx) => {
       const st0 = id ? sessions.get(id) : undefined
       if (st0) st0.forceFull = true
     }
-    if (id && sessions.has(id)) schedule(id)
+    if (id) {
+      let matched = false
+      for (const [sid, st] of sessions) {
+        if (sid === id || (st.familyIds && st.familyIds.has(id))) {
+          schedule(sid)
+          matched = true
+        }
+      }
+      if (!matched && (type === "session.created" || type === "session.forked")) {
+        for (const sid of sessions.keys()) schedule(sid)
+      }
+    }
   })
 
   Server.Connected.Connect((connected) => {

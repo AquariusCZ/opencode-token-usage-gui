@@ -78,12 +78,14 @@ opencode plugin add github:AquariusCZ/opencode-token-usage-gui
   缓存写、缓存命中）、请求次数、耗时和汇率来源。点行尾的 ⓘ 按钮钉住卡片，再点一次 ⓘ 取消钉住。
   `popoverSide` 选择 tooltip 的优先方向（默认 `"left"`，或 `"right"`）。
 - **输入框上方是会话胶囊（composer pill）。** 会话一旦有用量，composer 上方就显示一个 `本次会话 · …`
-  （英文界面为 `Session · …`）胶囊。token 总量来自会话账本——`GET /api/session/{id}` 的 `tokens` 加上其
-  子会话的 `tokens`——包含标题、压缩和子代理用量。费用优先取 Desktop 的实时会话 cost（本身已含子代理），
-  取不到时回退为 `info.cost` + 各子会话 cost。点击胶囊在宿主的菜单浮层中打开会话明细卡片：构成条、六格
-  指标、轮数/请求数/时长、`已加载`（loaded）标记和汇率行。没有用量时不显示胶囊。
-- **对加载范围诚实。** 消息分页（每页 200 条、最多 5 页）或子会话枚举（直接子会话，分页，最多 6 页）不完整，或者会话
-  账本不可用时，会话卡片会显示 `已加载`，提示这些计数只覆盖已加载的部分。
+  （英文界面为 `Session · …`）胶囊。token 总量来自会话账本——`GET /api/session/{id}` 的 `tokens` 加上全部
+  后代会话的 `tokens`（任意深度的整个会话家族）——包含标题、压缩和子代理用量。后代会话是本地按 `parentID`
+  从项目会话列表（`GET /api/session?project={projectID}`，没有 projectID 时用 `?directory={directory}`；
+  回退：直接子会话）里找出来的。费用为会话自身的 `info.cost` 加上全部后代会话的 cost。点击胶囊在宿主的
+  菜单浮层中打开会话明细卡片：构成条、六格指标、轮数/请求数/时长、`已加载`（loaded）标记和汇率行。没有
+  用量时不显示胶囊。
+- **对加载范围诚实。** 消息分页（每页 200 条、最多 5 页）、项目会话列表（每页 200 个、最多 5 页；回退为直接
+  子会话，最多 6 页）不完整，或者会话账本不可用时，会话卡片会显示 `已加载`，提示这些计数只覆盖已加载的部分。
 - **事件驱动刷新 + 退避重试。** 插件通过 v2 server HTTP API 读取数据，订阅 `session.*` 事件（白名单 +
   按会话节流）刷新；瞬时失败按 2s / 5s / 15s / 60s 退避重试，连接恢复时刷新所有已跟踪会话。插件没有轮询循环，
   也没有动画定时器——重绘由 Desktop 驱动。
@@ -259,17 +261,20 @@ input + output + reasoning + cache.read + cache.write
   这一轮的数据（input、output、reasoning、cache read、cache write、cost、steps，以及这一轮是否
   `completed`），传给 `session.message.footer` 插槽；插件只负责显示。插槽在轮次尾部渲染，位置由宿主决定。
   一轮里仍然可能包含很多次模型请求和工具调用。
-- **会话**：composer 胶囊显示会话账本——`GET /api/session/{id}` 的 `tokens` 加上子会话的 `tokens`。这是整段
-  会话的终身计费总量，包含标题/压缩、被 revert 的用量和子代理，因此可能大于各轮 footer 之和。费用优先取
-  Desktop 的实时会话 cost（已含子代理），取不到时回退为 `info.cost` + 各子会话 cost。轮数、请求数和时长来自
-  已加载的对话，按用户消息边界划分；被 revert 边界隐藏的消息不计入这些对话统计。会话账本可用时，token 总量
-  仍以账本为准。
+- **会话**：composer 胶囊显示会话账本——`GET /api/session/{id}` 的 `tokens` 加上全部后代会话的 `tokens`
+  （任意深度的整个会话家族）。后代会话通过项目会话列表按 `parentID` 本地查找
+  （`GET /api/session?project={projectID}&limit=200&order=desc`，没有 projectID 时用
+  `?directory={location.directory}`；回退为直接拉取的子会话）。这是整段会话的终身计费总量，包含标题/压缩、
+  被 revert 的用量和子代理，因此可能大于各轮 footer 之和。费用为 `info.cost` + 每个后代会话的 `cost`；
+  不再使用 Desktop 的实时会话 cost（它可能只算根会话）。轮数、请求数和时长来自已加载的对话，按用户消息
+  边界划分；被 revert 边界隐藏的消息不计入这些对话统计。会话账本可用时，token 总量仍以账本为准。
 - **缓存命中率**：`cache.read / (input + cache.read + cache.write)`，表示 prompt 里有多大比例来自缓存。
-- **费用**：来自宿主的本轮汇总和 Desktop 的会话 cost（美元）。人民币只是显示换算，不是第二套计费。
+- **费用**：来自宿主的本轮汇总，以及会话汇总里的 `info.cost` 加后代会话 cost（美元）。人民币只是显示换算，
+  不是第二套计费。
 - **请求次数**：本轮 footer 显示宿主给出的 `steps`；会话卡片统计已加载对话里的 assistant 消息数。
 - **耗时**：实际耗时（wall time）。本轮 footer 的耗时按已加载会话消息在该轮用户边界之间计算，消息未加载时
   省略；会话卡片的耗时是已加载对话中各轮耗时之和。
-- **`已加载`（loaded）**：消息分页或子会话枚举未完成，或者会话账本不可用时，会话卡片会显示这个标记；此时
+- **`已加载`（loaded）**：消息分页或会话家族列表未完成，或者会话账本不可用时，会话卡片会显示这个标记；此时
   可见计数只覆盖已加载的对话。
 
 如果模型/供应商没有上报费用（免费模型、部分本地 provider），费用会隐藏，token 仍然显示。
@@ -297,15 +302,19 @@ user message
    `reasoningTokens`、`cacheReadTokens`、`cacheWriteTokens`、`cost`、`steps`、`completed`）。插件用这些
    props 生成可见行和宿主 `ui.tooltip` 明细卡；ⓘ 按钮切换钉住状态。全程不注入 DOM，也不测量 DOM。
 3. **会话汇总。** 首次遇到某个会话时，插件读取它的数据并订阅 `session.*` 事件。白名单事件类型（以及
-   `session.usage.*`、`session.revert.*`、`session.inbox.*`）触发按会话节流的刷新（400ms）；`session.deleted`
-   清掉缓存状态；服务端重连时刷新所有已跟踪会话。瞬时失败按 2s、5s、15s、60s 退避重试。
+   `session.usage.*`、`session.revert.*`、`session.inbox.*`）触发按会话节流的刷新（400ms）；后代会话的事件
+   会刷新所有家族成员包含该 id 的已跟踪会话，没有匹配到时 `session.created` / `session.forked` 会刷新已跟踪
+   会话；`session.deleted` 清掉缓存状态并刷新家族包含该 id 的会话；服务端重连时刷新所有已跟踪会话。瞬时失败
+   按 2s、5s、15s、60s 退避重试。
 4. **数据来源。** 插件调用 v2 server HTTP API：`GET /api/session/{id}/message?limit=200&order=desc`，通过
    `cursor.next` 向前翻旧页（最多 5 页）；`GET /api/session/{id}` 取会话账本（`tokens`、`cost`、`revert`）；
-   `GET /api/session?parentID={id}&limit=200` 分页枚举直接子会话（最多 6 页）。消息在聚合前会瘦身为
-   `id`、`type`、`time`、`tokens`、`cost`。
+   `GET /api/session?project={projectID}&limit=200&order=desc` 取项目会话列表（用 `cursor.next` 翻页，最多
+   5 页；回退为 `?directory={directory}`，再回退为 `GET /api/session?parentID={id}&limit=200` 直接子会话，
+   最多 6 页）。消息在聚合前会瘦身为 `id`、`type`、`time`、`tokens`、`cost`。
 5. **聚合与胶囊。** `summarizeTranscript` 按用户消息边界折叠已加载消息，得到轮数、请求数和时长；
-   `buildSessionSummary` 合并账本 tokens + 子会话 tokens 和会话费用；消息加载完成后用 `turnSpanFor` 计算
-   本轮 footer 的耗时。composer 胶囊（`ctx.AddComposerPill`，id `session-summary`，order 50）显示
+   `familyTotals` 从根会话出发按 `parentID` 遍历并累加全部后代会话的 tokens 和 cost；`buildSessionSummary`
+   合并账本 tokens + 家族 tokens 以及 `info.cost` + 家族 cost；消息加载完成后用 `turnSpanFor` 计算本轮
+   footer 的耗时。composer 胶囊（`ctx.AddComposerPill`，id `session-summary`，order 50）显示
    `本次会话 · …` 行，并通过宿主的菜单浮层打开会话明细卡片。数据不完整时卡片显示 `已加载`。
 6. **汇率。** 默认手动汇率直接用常量 `6.68` 做显示换算，不发起任何请求。`usdToCny: "auto"` 且当前显示人民币
    时，插件读写插件 Store `fx`，通过宿主的 `Http` 服务（8 秒超时）请求 `open.er-api.com`；结果缓存 24 小时，
@@ -351,11 +360,12 @@ user message
 一轮里可能有很多 assistant 请求和工具循环；按单条消息显示会漏掉大部分消耗。想要更多指标可以开 `detailed`。
 
 **整个会话的总量在哪看？**
-输入框上方的会话胶囊（composer pill）就是。它是会话及其子会话的账本总量；点击它打开会话明细卡片，里面
-有构成条、六格指标、轮数、请求数和时长。每一轮的 footer 展示该轮的份额。
+输入框上方的会话胶囊（composer pill）就是。它是整个会话家族——会话自身加上全部后代会话（任意深度的子代理），
+通过项目会话列表按 `parentID` 找出——的账本总量；点击它打开会话明细卡片，里面有构成条、六格指标、轮数、
+请求数和时长。每一轮的 footer 展示该轮的份额。
 
 **会话卡片里的 `已加载` 是什么意思？**
-表示数字不完整：消息分页或子会话枚举达到页数上限，或者会话账本不可用。此时轮数、请求数和时长只覆盖
+表示数字不完整：消息分页或会话家族列表达到页数上限，或者会话账本不可用。此时轮数、请求数和时长只覆盖
 已加载的对话。
 
 **能看到推理 token 吗？**
@@ -413,7 +423,7 @@ experimental：如果未来 Desktop 改了契约，插件需要更新。升级�
 npm install
 npm run build      # src/desktop.ts -> gui/init.js（esbuild，cjs/es2021）
 npm run typecheck  # tsc --noEmit -p tsconfig.json（类型来自 @opencode/plugin 2.6.6）
-npm test           # 74 个测试，Node 内置 test runner
+npm test           # 79 个测试，Node 内置 test runner
 npm run check      # build + typecheck + test
 ```
 
@@ -425,14 +435,14 @@ npm run check      # build + typecheck + test
 
 ```text
 src/core.cjs               纯聚合 / 格式化逻辑（保留 buildTurns 等旧逻辑）
-src/desktop-core.cjs       0.4.0 纯逻辑：消息分页/瘦身、summarizeTranscript、turnSpanFor、
-                           buildSessionSummary、格式化、可见行/卡片模型
+src/desktop-core.cjs       0.4.x 纯逻辑：消息分页/瘦身、summarizeTranscript、turnSpanFor、
+                           buildSessionSummary、familyTotals、格式化、可见行/卡片模型
 src/desktop.ts             新窗口半：defineWindow、AddSlot(session.message.footer)、AddComposerPill、
                            事件、分页、重试、汇率
 gui/plugin.toml            新 GUI 插件清单（契约 1.22）
 gui/init.js                构建产物（提交）
 test/core.test.cjs         36 个测试
-test/desktop-core.test.cjs 38 个测试
+test/desktop-core.test.cjs 43 个测试
 scripts/build.mjs          esbuild 打包
 tsconfig.json              类型检查配置
 assets/mock.html           可交互示意图

@@ -1,4 +1,4 @@
-/*! opencode-token-usage-gui v0.4.1 | MIT | https://github.com/AquariusCZ/opencode-token-usage-gui */
+/*! opencode-token-usage-gui v0.4.2 | MIT | https://github.com/AquariusCZ/opencode-token-usage-gui */
 "use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -517,12 +517,51 @@ var require_desktop_core = __commonJS({
       const span = maxCompleted - minCreated;
       return span > 0 ? span : 0;
     }
+    function familyTotals(sessions, rootId) {
+      const ids = /* @__PURE__ */ new Set();
+      const tokens = emptyTotals();
+      let cost = 0;
+      const list = Array.isArray(sessions) ? sessions : [];
+      const childrenByParent = /* @__PURE__ */ new Map();
+      for (const session of list) {
+        if (!session || typeof session !== "object") continue;
+        if (session.id === void 0 || session.id === null) continue;
+        if (session.parentID === void 0 || session.parentID === null) continue;
+        const id = String(session.id);
+        const parent = String(session.parentID);
+        if (!id || !parent) continue;
+        const bucket = childrenByParent.get(parent);
+        if (bucket) bucket.push(session);
+        else childrenByParent.set(parent, [session]);
+      }
+      const root = rootId === void 0 || rootId === null ? "" : String(rootId);
+      if (!root) return { ids, cost, tokens, count: 0 };
+      const seen = /* @__PURE__ */ new Set([root]);
+      const queue = [root];
+      while (queue.length > 0) {
+        const parent = queue.shift();
+        const children = childrenByParent.get(parent);
+        if (!children) continue;
+        for (const child of children) {
+          const id = String(child.id);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          ids.add(id);
+          cost += nonNeg(child.cost);
+          if (child.tokens && typeof child.tokens === "object") {
+            addSessionTokens(tokens, sanitizeTokens(child.tokens));
+          }
+          queue.push(id);
+        }
+      }
+      return { ids, cost, tokens, count: ids.size };
+    }
     function buildSessionSummary(transcript, options) {
       const opts = options || {};
       const info = opts.info;
-      const children = Array.isArray(opts.children) ? opts.children : [];
+      const family = opts.family && typeof opts.family === "object" ? opts.family : null;
       const complete = Boolean(opts.complete);
-      const childrenComplete = Boolean(opts.childrenComplete);
+      const familyComplete = Boolean(opts.familyComplete);
       const source = transcript || summarizeTranscript([]);
       const totals = source.totals || emptyTotals();
       const summary = {
@@ -540,28 +579,20 @@ var require_desktop_core = __commonJS({
       let ledgerOk = false;
       if (info && info.tokens && typeof info.tokens === "object") {
         addSessionTokens(ledger, sanitizeTokens(info.tokens));
-        ledgerOk = true;
-        for (const child of children) {
-          if (child && child.tokens && typeof child.tokens === "object") {
-            addSessionTokens(ledger, sanitizeTokens(child.tokens));
-          }
+        if (family && family.tokens && typeof family.tokens === "object") {
+          addSessionTokens(ledger, sanitizeTokens(family.tokens));
         }
+        ledgerOk = true;
         if (ledger.total > 0) {
           summary.totals = ledger;
           summary.cacheHitRate = cacheHitRate(ledger);
         }
       }
-      const sessionCost = finite(opts.sessionCost);
-      if (sessionCost > 0) {
-        summary.cost = sessionCost;
-      } else if (info && finite(info.cost) > 0) {
-        let cost = finite(info.cost);
-        for (const child of children) {
-          if (child) cost += nonNeg(child.cost);
-        }
-        summary.cost = cost;
+      if (info && Number.isFinite(Number(info.cost))) {
+        const cost = nonNeg(info.cost) + (family ? nonNeg(family.cost) : 0);
+        if (cost > 0) summary.cost = cost;
       }
-      summary.partial = !complete || !ledgerOk || !childrenComplete;
+      summary.partial = !complete || !ledgerOk || !familyComplete;
       return summary;
     }
     function createFormatters(i18nLike) {
@@ -765,6 +796,7 @@ var require_desktop_core = __commonJS({
       buildSessionSummary,
       cardModel,
       createFormatters,
+      familyTotals,
       lineText,
       mergeMessages,
       needsFullReload,
@@ -798,6 +830,8 @@ var FX_TTL_MS = 24 * 60 * 60 * 1e3;
 var FX_TIMEOUT_SECONDS = 8;
 var MESSAGE_LIMIT = 200;
 var MESSAGE_PAGE_CAP = 5;
+var PROJECT_LIMIT = 200;
+var PROJECT_PAGE_CAP = 5;
 var CHILD_LIMIT = 200;
 var CHILD_PAGE_CAP = 6;
 var MAX_SESSIONS = 24;
@@ -942,8 +976,8 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
     complete: false,
     forceFull: false,
     info: null,
-    children: [],
-    childrenComplete: false,
+    familyIds: /* @__PURE__ */ new Set(),
+    familyComplete: false,
     summary: null
   });
   const clearTimers = () => {
@@ -1054,6 +1088,38 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
           }
           return { messages: all, complete };
         };
+        const fetchProjectSessions = async (get2, filter2) => {
+          const items = [];
+          let complete = false;
+          let cursor = null;
+          for (let page = 0; page < PROJECT_PAGE_CAP; page += 1) {
+            const path = cursor === null ? `/api/session?${filter2}&limit=${PROJECT_LIMIT}&order=desc` : `/api/session?${filter2}&limit=${PROJECT_LIMIT}&cursor=${encodeURIComponent(cursor)}`;
+            const res = await get2(path);
+            if (disposed) return { items, complete: false };
+            const ok = res && res.ok && res.json && Array.isArray(res.json.data);
+            if (!ok) {
+              if (page === 0) {
+                throw new Error(
+                  res && (res.error || `HTTP ${res.status}`) || "session list request failed"
+                );
+              }
+              return { items, complete: false };
+            }
+            const data = res.json.data;
+            items.push(...data);
+            if (data.length < PROJECT_LIMIT) {
+              complete = true;
+              break;
+            }
+            const next = res.json.cursor && typeof res.json.cursor.next === "string" ? res.json.cursor.next : null;
+            if (!next) {
+              complete = true;
+              break;
+            }
+            cursor = next;
+          }
+          return { items, complete };
+        };
         const fetchChildren = async (encoded2, get2) => {
           const collected = [];
           const seen = /* @__PURE__ */ new Set();
@@ -1091,10 +1157,9 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
         };
         const full = !state.loaded || state.forceFull || state.messages.length === 0;
         if (state.forceFull) state.forceFull = false;
-        const [msgRes, ires, childRes] = await Promise.all([
+        const [msgRes, ires] = await Promise.all([
           fetchMessages(encoded, get, full ? MESSAGE_PAGE_CAP : 1),
-          get(`/api/session/${encoded}`),
-          fetchChildren(encoded, get)
+          get(`/api/session/${encoded}`)
         ]);
         if (disposed) return;
         if (full) {
@@ -1111,21 +1176,39 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
         if (ires && ires.ok && ires.json && ires.json.data != null) {
           state.info = ires.json.data;
         }
-        if (!childRes.complete && state.children.length > 0) {
-          state.childrenComplete = false;
-        } else {
-          state.children = childRes.children;
-          state.childrenComplete = childRes.complete;
-        }
         const info = state.info;
+        let family = null;
+        let familyIds = /* @__PURE__ */ new Set();
+        let familyComplete = false;
+        const filter = info && info.projectID ? `project=${encodeURIComponent(info.projectID)}` : info && info.location && info.location.directory ? `directory=${encodeURIComponent(info.location.directory)}` : null;
+        if (filter) {
+          try {
+            const listed = await fetchProjectSessions(get, filter);
+            if (disposed) return;
+            const ft = dc.familyTotals(listed.items, sessionId);
+            family = { cost: ft.cost, tokens: ft.tokens };
+            familyIds = ft.ids;
+            familyComplete = listed.complete;
+          } catch {
+            familyComplete = false;
+          }
+        }
+        if (!family) {
+          const cr = await fetchChildren(encoded, get);
+          if (disposed) return;
+          const ft = dc.familyTotals(cr.children, sessionId);
+          family = { cost: ft.cost, tokens: ft.tokens };
+          familyIds = ft.ids;
+          familyComplete = cr.complete;
+        }
+        state.familyIds = familyIds;
+        state.familyComplete = familyComplete;
         const revertId = info && info.revert && info.revert.messageID ? info.revert.messageID : void 0;
         const transcript = dc.summarizeTranscript(state.messages, revertId);
-        const current = Sessions.Get(sessionId);
         state.summary = dc.buildSessionSummary(transcript, {
           info,
-          children: state.children,
-          childrenComplete: state.childrenComplete,
-          sessionCost: current ? current.cost : void 0,
+          family,
+          familyComplete,
           complete: state.complete
         });
         state.loaded = true;
@@ -1370,14 +1453,19 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
     const id = d.sessionID || d.sessionId || d.session && d.session.id || d.id;
     if (type === "session.deleted") {
       if (id) {
-        sessions.delete(id);
-        const handle = timers.get(id);
-        if (handle !== void 0) {
-          clearTimeout(handle);
-          timers.delete(id);
+        if (sessions.has(id)) {
+          sessions.delete(id);
+          const handle = timers.get(id);
+          if (handle !== void 0) {
+            clearTimeout(handle);
+            timers.delete(id);
+          }
+          if (pinnedKey && pinnedKey.startsWith(id + ":")) pinnedKey = null;
+          bump.Fire();
         }
-        if (pinnedKey && pinnedKey.startsWith(id + ":")) pinnedKey = null;
-        bump.Fire();
+        for (const [sid, st] of sessions) {
+          if (st.familyIds && st.familyIds.has(id)) schedule(sid);
+        }
       }
       return;
     }
@@ -1385,7 +1473,18 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
       const st0 = id ? sessions.get(id) : void 0;
       if (st0) st0.forceFull = true;
     }
-    if (id && sessions.has(id)) schedule(id);
+    if (id) {
+      let matched = false;
+      for (const [sid, st] of sessions) {
+        if (sid === id || st.familyIds && st.familyIds.has(id)) {
+          schedule(sid);
+          matched = true;
+        }
+      }
+      if (!matched && (type === "session.created" || type === "session.forked")) {
+        for (const sid of sessions.keys()) schedule(sid);
+      }
+    }
   });
   Server.Connected.Connect((connected) => {
     if (!connected) return;

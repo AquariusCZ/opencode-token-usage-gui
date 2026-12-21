@@ -223,19 +223,66 @@ function turnSpanFor(messages, assistantId) {
 }
 
 /**
+ * Walk the session tree from `rootId` through `parentID` links and fold every
+ * descendant (any depth, excluding the root itself) into one cost/token total.
+ * The returned `ids` are the descendant session ids (for event matching) and
+ * `count` is how many descendants were found.
+ */
+function familyTotals(sessions, rootId) {
+  const ids = new Set()
+  const tokens = emptyTotals()
+  let cost = 0
+  const list = Array.isArray(sessions) ? sessions : []
+  const childrenByParent = new Map()
+  for (const session of list) {
+    if (!session || typeof session !== "object") continue
+    if (session.id === undefined || session.id === null) continue
+    if (session.parentID === undefined || session.parentID === null) continue
+    const id = String(session.id)
+    const parent = String(session.parentID)
+    if (!id || !parent) continue
+    const bucket = childrenByParent.get(parent)
+    if (bucket) bucket.push(session)
+    else childrenByParent.set(parent, [session])
+  }
+  const root = rootId === undefined || rootId === null ? "" : String(rootId)
+  if (!root) return { ids, cost, tokens, count: 0 }
+  const seen = new Set([root])
+  const queue = [root]
+  while (queue.length > 0) {
+    const parent = queue.shift()
+    const children = childrenByParent.get(parent)
+    if (!children) continue
+    for (const child of children) {
+      const id = String(child.id)
+      if (seen.has(id)) continue
+      seen.add(id)
+      ids.add(id)
+      cost += nonNeg(child.cost)
+      if (child.tokens && typeof child.tokens === "object") {
+        addSessionTokens(tokens, sanitizeTokens(child.tokens))
+      }
+      queue.push(id)
+    }
+  }
+  return { ids, cost, tokens, count: ids.size }
+}
+
+/**
  * Fold the transcript summary and the v2 session ledger into the session
- * summary. `info.tokens` plus every child session's `tokens` is the lifetime
- * billed total (title, compaction, reverted usage and subagents included);
- * without an info ledger the transcript totals stay in place. Cost prefers
- * the live session cost (which already includes subagents) and falls back to
- * `info.cost + sum(child.cost)`.
+ * summary. `info.tokens` plus the family's descendant `tokens` is the lifetime
+ * billed total (title, compaction, reverted usage and subagents at any depth
+ * included); without an info ledger the transcript totals stay in place. Cost
+ * is `info.cost + family.cost` (the plugin no longer trusts the live session
+ * cost, which can report the root session alone); without an info cost the
+ * transcript cost stays in place.
  */
 function buildSessionSummary(transcript, options) {
   const opts = options || {}
   const info = opts.info
-  const children = Array.isArray(opts.children) ? opts.children : []
+  const family = opts.family && typeof opts.family === "object" ? opts.family : null
   const complete = Boolean(opts.complete)
-  const childrenComplete = Boolean(opts.childrenComplete)
+  const familyComplete = Boolean(opts.familyComplete)
   const source = transcript || summarizeTranscript([])
   const totals = source.totals || emptyTotals()
   const summary = {
@@ -254,30 +301,22 @@ function buildSessionSummary(transcript, options) {
   let ledgerOk = false
   if (info && info.tokens && typeof info.tokens === "object") {
     addSessionTokens(ledger, sanitizeTokens(info.tokens))
-    ledgerOk = true
-    for (const child of children) {
-      if (child && child.tokens && typeof child.tokens === "object") {
-        addSessionTokens(ledger, sanitizeTokens(child.tokens))
-      }
+    if (family && family.tokens && typeof family.tokens === "object") {
+      addSessionTokens(ledger, sanitizeTokens(family.tokens))
     }
+    ledgerOk = true
     if (ledger.total > 0) {
       summary.totals = ledger
       summary.cacheHitRate = cacheHitRate(ledger)
     }
   }
 
-  const sessionCost = finite(opts.sessionCost)
-  if (sessionCost > 0) {
-    summary.cost = sessionCost
-  } else if (info && finite(info.cost) > 0) {
-    let cost = finite(info.cost)
-    for (const child of children) {
-      if (child) cost += nonNeg(child.cost)
-    }
-    summary.cost = cost
+  if (info && Number.isFinite(Number(info.cost))) {
+    const cost = nonNeg(info.cost) + (family ? nonNeg(family.cost) : 0)
+    if (cost > 0) summary.cost = cost
   }
 
-  summary.partial = !complete || !ledgerOk || !childrenComplete
+  summary.partial = !complete || !ledgerOk || !familyComplete
   return summary
 }
 
@@ -509,6 +548,7 @@ module.exports = {
   buildSessionSummary,
   cardModel,
   createFormatters,
+  familyTotals,
   lineText,
   mergeMessages,
   needsFullReload,

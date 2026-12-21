@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.2 — 2026-12-20
+
+- **Session totals now cover the whole session family (root + every descendant, any depth).** The session summary
+  (`本次会话` / `Session` pill and card) used the root ledger plus direct child sessions only, and trusted Desktop's
+  live `Session.cost` — which was observed to report the root session alone and can undercount subagents. Tokens and
+  cost now come from the project session list `GET /api/session?project={projectID}&limit=200&order=desc` (falling
+  back to `?directory={location.directory}`, then to directly fetched child sessions), walking `parentID` links
+  locally from the root to find every descendant and summing each descendant's `tokens` and `cost` (`familyTotals`).
+  A session's cost is `info.cost` + all descendant costs; the plugin no longer reads `Sessions.Get().cost`. The
+  session card still shows `loaded` when message pagination, the session list or the ledger is incomplete.
+- **Subagent events refresh their parent summary.** `session.usage.updated`, `session.step.ended` and other session
+  events from a descendant now schedule a refresh of every tracked session whose family contains that id;
+  `session.created` / `session.forked` schedule tracked sessions when no family matched, and `session.deleted` also
+  refreshes families that contained the deleted id.
+- **79 tests** (36 in `test/core.test.cjs`, 43 in `test/desktop-core.test.cjs`).
+
 ## 0.4.1 — 2026-12-20
 
 - **Footer details card hover works again.** Removed the outer `view.Memo` around the footer slot render so
