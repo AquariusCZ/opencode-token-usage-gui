@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.1 — 2026-12-20
+
+- **Footer details card hover works again.** Removed the outer `view.Memo` around the footer slot render so
+  `ui.tooltip` runs on every re-render (the host only deposits tooltip content on hover when `ui.tooltip` is called
+  again); the card itself stays memoized per `session:message` + version. Hover opens the card immediately and
+  leaving the trigger closes it.
+- **Details card shrinks to fit.** The card root uses `maxW: 320` with `minW: 0, shrink: true` instead of a fixed
+  `w: 320`, and the header row, grid and metric rows can shrink, so the host can clamp it to the available side
+  space without clipping at the window edge. In the composer-pill menu the card uses the host content area's full
+  width (`w: "full"`, `maxW: 320`) instead of a hard-coded 320 that overflowed the menu's content box.
+- **Cache hit rate shows one decimal again.** The host's `I18n.Number` percent style rounds to an integer
+  (`99.83 → "100%"`); `createFormatters.percent` now formats one decimal via the locale-aware `fixed` helper
+  (`99.83 → "99.8%"`, `100 → "100.0%"`, `0 → "0.0%"`, `null → "—"`).
+- **Composer pill text is shorter.** The pill reads `Session · <tokens> tokens · ¥<cost>` (for example
+  `本次会话 · 109,276,834 tokens · ¥7.81`) instead of the full visible-line breakdown, so it is no longer
+  truncated. The cost segment is omitted when `showCost` is off or cost is zero.
+- **76 tests** (36 in `test/core.test.cjs`, 40 in `test/desktop-core.test.cjs`).
+
 ## 0.4.0 — 2026-12-20
 
 - **Rebuilt on the OpenCode Desktop 2.6 GUI plugin API (contract 1.22).** The plugin is now a GUI window plugin:

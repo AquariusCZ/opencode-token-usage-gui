@@ -443,7 +443,7 @@ export default plugin.defineWindow<Options>((ctx) => {
     })
   }
 
-  const cardNode = (cm: any, ikey: string) => {
+  const cardNode = (cm: any, ikey: string, mode: "tooltip" | "menu" = "tooltip") => {
     const headLeft = ui.col({ key: "title", gap: 2, shrink: true }, [
       ui.text(cm.eyebrow, { key: "eyebrow", size: 10, weight: "semibold", color: "text-weaker" }),
       ui.row({ key: "total", gap: 5, align: "end" }, [
@@ -478,7 +478,7 @@ export default plugin.defineWindow<Options>((ctx) => {
       headChildren.push(ui.col({ key: "cost", gap: 1, align: "end", shrink: true }, costChildren))
     }
     const head = ui.row(
-      { key: "head", justify: "between", align: "start", gap: 14, w: "full" },
+      { key: "head", justify: "between", align: "start", gap: 14, w: "full", minW: 0 },
       headChildren,
     )
 
@@ -497,54 +497,63 @@ export default plugin.defineWindow<Options>((ctx) => {
     const cellNodes: any[] = []
     for (const cell of cm.cells) {
       cellNodes.push(
-        ui.row({ key: "c:" + cell.key, justify: "between", align: "center", gap: 6 }, [
-          ui.row({ key: "cl:" + cell.key, gap: 6, align: "center" }, [
-            ui.box({
-              key: "dot:" + cell.key,
-              w: 6,
-              h: 6,
-              radius: 2,
-              fill: ui.hex(COLORS[cell.key] || "#7698fd"),
+        ui.row(
+          { key: "c:" + cell.key, justify: "between", align: "center", gap: 6, minW: 0, shrink: true },
+          [
+            ui.row({ key: "cl:" + cell.key, gap: 6, align: "center" }, [
+              ui.box({
+                key: "dot:" + cell.key,
+                w: 6,
+                h: 6,
+                radius: 2,
+                fill: ui.hex(COLORS[cell.key] || "#7698fd"),
+              }),
+              ui.text(cell.label, { key: "lbl:" + cell.key, size: 11, color: "text-weak" }),
+            ]),
+            ui.text(cell.value, {
+              key: "val:" + cell.key,
+              size: 12,
+              color: "text-base",
+              weight: "medium",
+              tabular: true,
+              selectable: true,
             }),
-            ui.text(cell.label, { key: "lbl:" + cell.key, size: 11, color: "text-weak" }),
-          ]),
-          ui.text(cell.value, {
-            key: "val:" + cell.key,
-            size: 12,
-            color: "text-base",
-            weight: "medium",
-            tabular: true,
-            selectable: true,
-          }),
-        ]),
+          ],
+        ),
       )
     }
     if (!cm.cacheHit.hidden) {
       cellNodes.push(
-        ui.row({ key: "c:cacheHit", justify: "between", align: "center", gap: 6 }, [
-          ui.row({ key: "cl:cacheHit", gap: 6, align: "center" }, [
-            ui.box({
-              key: "dot:cacheHit",
-              w: 6,
-              h: 6,
-              radius: 3,
-              border: "text-weak",
-              borderWidth: 1,
+        ui.row(
+          { key: "c:cacheHit", justify: "between", align: "center", gap: 6, minW: 0, shrink: true },
+          [
+            ui.row({ key: "cl:cacheHit", gap: 6, align: "center" }, [
+              ui.box({
+                key: "dot:cacheHit",
+                w: 6,
+                h: 6,
+                radius: 3,
+                border: "text-weak",
+                borderWidth: 1,
+              }),
+              ui.text(cm.cacheHit.label, { key: "lbl:cacheHit", size: 11, color: "text-weak" }),
+            ]),
+            ui.text(cm.cacheHit.value, {
+              key: "val:cacheHit",
+              size: 12,
+              color: "text-base",
+              weight: "medium",
+              tabular: true,
+              selectable: true,
             }),
-            ui.text(cm.cacheHit.label, { key: "lbl:cacheHit", size: 11, color: "text-weak" }),
-          ]),
-          ui.text(cm.cacheHit.value, {
-            key: "val:cacheHit",
-            size: 12,
-            color: "text-base",
-            weight: "medium",
-            tabular: true,
-            selectable: true,
-          }),
-        ]),
+          ],
+        ),
       )
     }
-    const grid = ui.box({ key: "grid", cols: 2, gap: 6, w: "full" }, cellNodes)
+    const grid = ui.box(
+      { key: "grid", cols: 2, gap: 6, w: "full", minW: 0, shrink: true },
+      cellNodes,
+    )
 
     const children: any[] = [
       head,
@@ -558,12 +567,17 @@ export default plugin.defineWindow<Options>((ctx) => {
     if (cm.rateText) {
       children.push(ui.text(cm.rateText, { key: "rate", size: 10, color: "text-weaker" }))
     }
-    return ui.col({ key: ikey, w: 320, gap: 10 }, children)
+    const rootProps: any =
+      mode === "menu"
+        ? { key: ikey, w: "full", maxW: 320, minW: 0, shrink: true, gap: 10 }
+        : { key: ikey, maxW: 320, minW: 0, shrink: true, gap: 10 }
+    return ui.col(rootProps, children)
   }
 
   const renderFooter = (
     view: View,
     args: { payload: any; sessionId: string; messageId: string },
+    version: string,
   ): UiNode => {
     const { payload, sessionId, messageId } = args
     const opts = viewOptions()
@@ -633,6 +647,8 @@ export default plugin.defineWindow<Options>((ctx) => {
       rowChildren,
     )
 
+    const card = view.Memo("tu:card:" + key, version, () => cardNode(cm, "card:" + key, "tooltip"))
+
     return ui.tooltip(
       {
         key: "tip:" + key,
@@ -641,7 +657,7 @@ export default plugin.defineWindow<Options>((ctx) => {
         gap: 8,
         open: pinned,
       },
-      [triggerRow, cardNode(cm, "card:" + key)],
+      [triggerRow, card],
     )
   }
 
@@ -708,36 +724,38 @@ export default plugin.defineWindow<Options>((ctx) => {
         view.dark ? "d" : "l",
         localeId(),
       ].join("|")
-      return view.Memo("tu:" + props.messageId, version, () => {
-        const input = core.finite(props.inputTokens)
-        const output = core.finite(props.outputTokens)
-        const reasoning = core.finite(props.reasoningTokens)
-        const cacheRead = core.finite(props.cacheReadTokens)
-        const cacheWrite = core.finite(props.cacheWriteTokens)
-        const totals = {
-          input,
-          output,
-          reasoning,
-          cacheRead,
-          cacheWrite,
-          total: input + output + reasoning + cacheRead + cacheWrite,
-        }
-        const payload = {
-          session: false,
-          totals,
-          cost: core.finite(props.cost),
-          requests: core.finite(props.steps),
-          durationMs: st && st.loaded ? dc.turnSpanFor(st.messages, props.messageId) : 0,
-          cacheHitRate: core.cacheHitRate(totals),
-          completed: Boolean(props.completed),
-        }
-        if (!dc.shouldShowSummary(payload)) return null
-        return renderFooter(view, {
+      const input = core.finite(props.inputTokens)
+      const output = core.finite(props.outputTokens)
+      const reasoning = core.finite(props.reasoningTokens)
+      const cacheRead = core.finite(props.cacheReadTokens)
+      const cacheWrite = core.finite(props.cacheWriteTokens)
+      const totals = {
+        input,
+        output,
+        reasoning,
+        cacheRead,
+        cacheWrite,
+        total: input + output + reasoning + cacheRead + cacheWrite,
+      }
+      const payload = {
+        session: false,
+        totals,
+        cost: core.finite(props.cost),
+        requests: core.finite(props.steps),
+        durationMs: st && st.loaded ? dc.turnSpanFor(st.messages, props.messageId) : 0,
+        cacheHitRate: core.cacheHitRate(totals),
+        completed: Boolean(props.completed),
+      }
+      if (!dc.shouldShowSummary(payload)) return null
+      return renderFooter(
+        view,
+        {
           payload,
           sessionId: props.sessionId,
           messageId: props.messageId,
-        })
-      })
+        },
+        version,
+      )
     },
   })
 
@@ -753,8 +771,7 @@ export default plugin.defineWindow<Options>((ctx) => {
       if (!sum) return null
       if (!(sum.totals.total > 0 || sum.cost > 0)) return null
       const opts = viewOptions()
-      const vm = dc.visibleModel(sum, opts)
-      return { label: dc.lineText(vm), title: opts.copy.sessionBreakdown + " · " + opts.copy.session }
+      return { label: dc.pillLabel(sum, opts), title: opts.copy.sessionBreakdown + " · " + opts.copy.session }
     },
     renderMenu(view, props) {
       const sid = props.sessionId
@@ -770,7 +787,7 @@ export default plugin.defineWindow<Options>((ctx) => {
         if (!current || !current.summary) return null
         const opts = viewOptions()
         const cm = dc.cardModel(current.summary, opts)
-        return cardNode(cm, "card:summary")
+        return cardNode(cm, "card:summary", "menu")
       })
     },
   })

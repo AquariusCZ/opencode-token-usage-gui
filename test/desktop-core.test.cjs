@@ -11,6 +11,7 @@ const {
   mergeMessages,
   needsFullReload,
   parseMessagesResponse,
+  pillLabel,
   rateDateText,
   rateLine,
   shouldShowSummary,
@@ -718,7 +719,7 @@ test("buildSessionSummary clamps negatives and NaNs to zero", () => {
   assert.equal(summary.partial, false)
 })
 
-test("createFormatters formats ints and percents with host semantics", () => {
+test("createFormatters formats ints and percents with one-decimal percent", () => {
   const fmt = createFormatters(i18nLike)
 
   assert.equal(fmt.int(1234.6), "1,235")
@@ -726,12 +727,16 @@ test("createFormatters formats ints and percents with host semantics", () => {
   assert.equal(fmt.int(0), "0")
 
   assert.equal(fmt.percent(39.2157), "39.2%")
-  assert.equal(fmt.percent(100), "100%")
-  assert.equal(fmt.percent(0), "0%")
+  assert.equal(fmt.percent(99.83), "99.8%")
+  assert.equal(fmt.percent(100), "100.0%")
+  assert.equal(fmt.percent(0), "0.0%")
   assert.equal(fmt.percent(null), "—")
   assert.equal(fmt.percent(undefined), "—")
   assert.equal(fmt.percent(Number.NaN), "—")
   assert.equal(fmt.percent(Infinity), "—")
+
+  const comma = createFormatters(commaI18n)
+  assert.equal(comma.percent(99.83), "99,8%")
 })
 
 test("createFormatters fixed uses the host decimal separator", () => {
@@ -908,7 +913,7 @@ test("cardModel builds the session breakdown card", () => {
   assert.equal(cm.cells[0].label, "Input")
   assert.equal(cm.cells[0].value, "1,000")
   assert.equal(cm.cells[3].label, "Cache read")
-  assert.deepEqual(cm.cacheHit, { label: "Cache hit", value: "50%", hidden: false })
+  assert.deepEqual(cm.cacheHit, { label: "Cache hit", value: "50.0%", hidden: false })
   assert.equal(cm.meta, "2 turns · 3 model requests · 1m 5s · loaded")
   assert.equal(cm.rateText, "Exchange rate 6.68 · manual")
 })
@@ -996,6 +1001,59 @@ test("rateLine reports the rate only for paid CNY values", () => {
 
   assert.equal(rateDateText(0), "")
   assert.equal(rateDateText(new Date(2026, 0, 5, 8, 0, 0).getTime()), "2026-01-05")
+})
+
+const ZH_COPY = { ...COPY, session: "本次会话" }
+
+test("pillLabel shortens the composer pill to session, tokens and cost", () => {
+  const summary = {
+    session: true,
+    totals: { total: 109276834 },
+    cost: 7.81,
+  }
+  const view = {
+    ...baseView,
+    currency: "CNY",
+    rate: { value: 1, at: 0, source: "manual" },
+  }
+  assert.equal(
+    pillLabel(summary, { ...view, copy: ZH_COPY }),
+    "本次会话 · 109,276,834 tokens · ¥7.81",
+  )
+  assert.equal(pillLabel(summary, view), "Session · 109,276,834 tokens · ¥7.81")
+
+  const costOnly = { ...summary, totals: { total: 0 } }
+  assert.equal(pillLabel(costOnly, { ...view, copy: ZH_COPY }), "本次会话 · ¥7.81")
+  assert.equal(pillLabel(costOnly, view), "Session · ¥7.81")
+
+  assert.equal(
+    pillLabel(summary, { ...view, copy: ZH_COPY, showCost: false }),
+    "本次会话 · 109,276,834 tokens",
+  )
+
+  assert.equal(pillLabel({ ...summary, cost: 0 }, { ...view, copy: ZH_COPY }), "本次会话 · 109,276,834 tokens")
+  assert.equal(pillLabel({ session: true, totals: { total: 0 }, cost: 0 }, { ...view, copy: ZH_COPY }), "本次会话")
+})
+
+test("pillLabel defends against missing payloads and formats both currencies", () => {
+  assert.equal(pillLabel(null, baseView), "Session")
+  assert.equal(pillLabel(undefined, baseView), "Session")
+  assert.equal(pillLabel({}, baseView), "Session")
+  assert.equal(pillLabel(null, null), "")
+  assert.equal(pillLabel({ totals: { total: 5 } }, null), "5")
+  assert.equal(pillLabel({ totals: { total: "12.6" }, cost: "0.5" }, null), "13")
+  assert.equal(
+    pillLabel({ totals: { total: 1000 }, cost: 0.0123 }, { ...baseView, showCost: true, currency: "USD" }),
+    "Session · 1,000 tokens · $0.0123",
+  )
+  assert.equal(
+    pillLabel(
+      { totals: { total: 1000 }, cost: 0.1 },
+      { ...baseView, showCost: true, currency: "CNY", rate: { value: 6.68, at: 0, source: "manual" } },
+    ),
+    "Session · 1,000 tokens · ¥0.668",
+  )
+  assert.equal(pillLabel({ totals: { total: 1000 }, cost: 0.1 }, { ...baseView, showCost: false }), "Session · 1,000 tokens")
 })
 
 test("shouldShowSummary requires tokens or cost", () => {

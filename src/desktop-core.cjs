@@ -297,13 +297,6 @@ function createFormatters(i18nLike) {
 
   const int = (value) => num(Math.round(finite(value)), { maxFraction: 0 })
 
-  const percent = (value) => {
-    if (value === null || value === undefined) return "—"
-    const number = Number(value)
-    if (!Number.isFinite(number)) return "—"
-    return num(number / 100, { style: "percent", maxFraction: 1 })
-  }
-
   const decimalSeparator = () => {
     try {
       if (i18nLike && typeof i18nLike.Number === "function") {
@@ -324,6 +317,13 @@ function createFormatters(i18nLike) {
     const intPart = text.slice(0, dot)
     const fracPart = text.slice(dot + 1)
     return `${num(Number(intPart), { maxFraction: 0 })}${decimalSeparator()}${fracPart}`
+  }
+
+  const percent = (value) => {
+    if (value === null || value === undefined) return "—"
+    const number = Number(value)
+    if (!Number.isFinite(number)) return "—"
+    return fixed(number, 1) + "%"
   }
 
   const money = (usd, options) => {
@@ -424,6 +424,20 @@ function lineText(model) {
     .join(" · ")
 }
 
+function pillLabel(payload, view) {
+  const data = payload || {}
+  const copy = (view && view.copy) || {}
+  const fmt = (view && view.fmt) || createFormatters(null)
+  const showCost = Boolean(view && view.showCost)
+  const currency = view && view.currency
+  const rate = view && view.rate
+  const total = finite(data.totals && data.totals.total)
+  const cost = finite(data.cost)
+  const tokensText = total > 0 ? `${fmt.int(total)} ${copy.tokens || ""}`.trim() : ""
+  const costText = showCost && cost > 0 ? fmt.money(cost, { currency, rate }) : ""
+  return [copy.session, tokensText, costText].filter(Boolean).join(" · ")
+}
+
 function cardModel(payload, view) {
   const data = payload || {}
   const totals = data.totals || emptyTotals()
@@ -499,6 +513,7 @@ module.exports = {
   mergeMessages,
   needsFullReload,
   parseMessagesResponse,
+  pillLabel,
   rateDateText,
   rateLine,
   shouldShowSummary,

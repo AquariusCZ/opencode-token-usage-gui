@@ -1,4 +1,4 @@
-/*! opencode-token-usage-gui v0.4.0 | MIT | https://github.com/AquariusCZ/opencode-token-usage-gui */
+/*! opencode-token-usage-gui v0.4.1 | MIT | https://github.com/AquariusCZ/opencode-token-usage-gui */
 "use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
@@ -575,12 +575,6 @@ var require_desktop_core = __commonJS({
         return String(value);
       };
       const int = (value) => num(Math.round(finite(value)), { maxFraction: 0 });
-      const percent = (value) => {
-        if (value === null || value === void 0) return "\u2014";
-        const number = Number(value);
-        if (!Number.isFinite(number)) return "\u2014";
-        return num(number / 100, { style: "percent", maxFraction: 1 });
-      };
       const decimalSeparator = () => {
         try {
           if (i18nLike && typeof i18nLike.Number === "function") {
@@ -601,6 +595,12 @@ var require_desktop_core = __commonJS({
         const intPart = text.slice(0, dot);
         const fracPart = text.slice(dot + 1);
         return `${num(Number(intPart), { maxFraction: 0 })}${decimalSeparator()}${fracPart}`;
+      };
+      const percent = (value) => {
+        if (value === null || value === void 0) return "\u2014";
+        const number = Number(value);
+        if (!Number.isFinite(number)) return "\u2014";
+        return fixed(number, 1) + "%";
       };
       const money = (usd, options) => {
         const opts = options || {};
@@ -689,6 +689,19 @@ var require_desktop_core = __commonJS({
       const items = Array.isArray(m.items) ? m.items : [];
       return [m.label, ...items.map((item) => `${item.label} ${item.value}`), m.costText].filter(Boolean).join(" \xB7 ");
     }
+    function pillLabel(payload, view) {
+      const data = payload || {};
+      const copy = view && view.copy || {};
+      const fmt = view && view.fmt || createFormatters(null);
+      const showCost = Boolean(view && view.showCost);
+      const currency = view && view.currency;
+      const rate = view && view.rate;
+      const total = finite(data.totals && data.totals.total);
+      const cost = finite(data.cost);
+      const tokensText = total > 0 ? `${fmt.int(total)} ${copy.tokens || ""}`.trim() : "";
+      const costText = showCost && cost > 0 ? fmt.money(cost, { currency, rate }) : "";
+      return [copy.session, tokensText, costText].filter(Boolean).join(" \xB7 ");
+    }
     function cardModel(payload, view) {
       const data = payload || {};
       const totals = data.totals || emptyTotals();
@@ -756,6 +769,7 @@ var require_desktop_core = __commonJS({
       mergeMessages,
       needsFullReload,
       parseMessagesResponse,
+      pillLabel,
       rateDateText,
       rateLine,
       shouldShowSummary,
@@ -1143,7 +1157,7 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
       }
     });
   };
-  const cardNode = (cm, ikey) => {
+  const cardNode = (cm, ikey, mode = "tooltip") => {
     const headLeft = import_ui.default.col({ key: "title", gap: 2, shrink: true }, [
       import_ui.default.text(cm.eyebrow, { key: "eyebrow", size: 10, weight: "semibold", color: "text-weaker" }),
       import_ui.default.row({ key: "total", gap: 5, align: "end" }, [
@@ -1178,7 +1192,7 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
       headChildren.push(import_ui.default.col({ key: "cost", gap: 1, align: "end", shrink: true }, costChildren));
     }
     const head = import_ui.default.row(
-      { key: "head", justify: "between", align: "start", gap: 14, w: "full" },
+      { key: "head", justify: "between", align: "start", gap: 14, w: "full", minW: 0 },
       headChildren
     );
     const bar = import_ui.default.row(
@@ -1195,54 +1209,63 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
     const cellNodes = [];
     for (const cell of cm.cells) {
       cellNodes.push(
-        import_ui.default.row({ key: "c:" + cell.key, justify: "between", align: "center", gap: 6 }, [
-          import_ui.default.row({ key: "cl:" + cell.key, gap: 6, align: "center" }, [
-            import_ui.default.box({
-              key: "dot:" + cell.key,
-              w: 6,
-              h: 6,
-              radius: 2,
-              fill: import_ui.default.hex(COLORS[cell.key] || "#7698fd")
-            }),
-            import_ui.default.text(cell.label, { key: "lbl:" + cell.key, size: 11, color: "text-weak" })
-          ]),
-          import_ui.default.text(cell.value, {
-            key: "val:" + cell.key,
-            size: 12,
-            color: "text-base",
-            weight: "medium",
-            tabular: true,
-            selectable: true
-          })
-        ])
+        import_ui.default.row(
+          { key: "c:" + cell.key, justify: "between", align: "center", gap: 6, minW: 0, shrink: true },
+          [
+            import_ui.default.row({ key: "cl:" + cell.key, gap: 6, align: "center" }, [
+              import_ui.default.box({
+                key: "dot:" + cell.key,
+                w: 6,
+                h: 6,
+                radius: 2,
+                fill: import_ui.default.hex(COLORS[cell.key] || "#7698fd")
+              }),
+              import_ui.default.text(cell.label, { key: "lbl:" + cell.key, size: 11, color: "text-weak" })
+            ]),
+            import_ui.default.text(cell.value, {
+              key: "val:" + cell.key,
+              size: 12,
+              color: "text-base",
+              weight: "medium",
+              tabular: true,
+              selectable: true
+            })
+          ]
+        )
       );
     }
     if (!cm.cacheHit.hidden) {
       cellNodes.push(
-        import_ui.default.row({ key: "c:cacheHit", justify: "between", align: "center", gap: 6 }, [
-          import_ui.default.row({ key: "cl:cacheHit", gap: 6, align: "center" }, [
-            import_ui.default.box({
-              key: "dot:cacheHit",
-              w: 6,
-              h: 6,
-              radius: 3,
-              border: "text-weak",
-              borderWidth: 1
-            }),
-            import_ui.default.text(cm.cacheHit.label, { key: "lbl:cacheHit", size: 11, color: "text-weak" })
-          ]),
-          import_ui.default.text(cm.cacheHit.value, {
-            key: "val:cacheHit",
-            size: 12,
-            color: "text-base",
-            weight: "medium",
-            tabular: true,
-            selectable: true
-          })
-        ])
+        import_ui.default.row(
+          { key: "c:cacheHit", justify: "between", align: "center", gap: 6, minW: 0, shrink: true },
+          [
+            import_ui.default.row({ key: "cl:cacheHit", gap: 6, align: "center" }, [
+              import_ui.default.box({
+                key: "dot:cacheHit",
+                w: 6,
+                h: 6,
+                radius: 3,
+                border: "text-weak",
+                borderWidth: 1
+              }),
+              import_ui.default.text(cm.cacheHit.label, { key: "lbl:cacheHit", size: 11, color: "text-weak" })
+            ]),
+            import_ui.default.text(cm.cacheHit.value, {
+              key: "val:cacheHit",
+              size: 12,
+              color: "text-base",
+              weight: "medium",
+              tabular: true,
+              selectable: true
+            })
+          ]
+        )
       );
     }
-    const grid = import_ui.default.box({ key: "grid", cols: 2, gap: 6, w: "full" }, cellNodes);
+    const grid = import_ui.default.box(
+      { key: "grid", cols: 2, gap: 6, w: "full", minW: 0, shrink: true },
+      cellNodes
+    );
     const children = [
       head,
       bar,
@@ -1255,9 +1278,10 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
     if (cm.rateText) {
       children.push(import_ui.default.text(cm.rateText, { key: "rate", size: 10, color: "text-weaker" }));
     }
-    return import_ui.default.col({ key: ikey, w: 320, gap: 10 }, children);
+    const rootProps = mode === "menu" ? { key: ikey, w: "full", maxW: 320, minW: 0, shrink: true, gap: 10 } : { key: ikey, maxW: 320, minW: 0, shrink: true, gap: 10 };
+    return import_ui.default.col(rootProps, children);
   };
-  const renderFooter = (view, args) => {
+  const renderFooter = (view, args, version) => {
     const { payload, sessionId, messageId } = args;
     const opts = viewOptions();
     const vm = dc.visibleModel(payload, opts);
@@ -1323,6 +1347,7 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
       },
       rowChildren
     );
+    const card = view.Memo("tu:card:" + key, version, () => cardNode(cm, "card:" + key, "tooltip"));
     return import_ui.default.tooltip(
       {
         key: "tip:" + key,
@@ -1331,7 +1356,7 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
         gap: 8,
         open: pinned
       },
-      [triggerRow, cardNode(cm, "card:" + key)]
+      [triggerRow, card]
     );
   };
   I18n.Changed.Connect(() => {
@@ -1393,36 +1418,38 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
         view.dark ? "d" : "l",
         localeId()
       ].join("|");
-      return view.Memo("tu:" + props.messageId, version, () => {
-        const input = core.finite(props.inputTokens);
-        const output = core.finite(props.outputTokens);
-        const reasoning = core.finite(props.reasoningTokens);
-        const cacheRead = core.finite(props.cacheReadTokens);
-        const cacheWrite = core.finite(props.cacheWriteTokens);
-        const totals = {
-          input,
-          output,
-          reasoning,
-          cacheRead,
-          cacheWrite,
-          total: input + output + reasoning + cacheRead + cacheWrite
-        };
-        const payload = {
-          session: false,
-          totals,
-          cost: core.finite(props.cost),
-          requests: core.finite(props.steps),
-          durationMs: st && st.loaded ? dc.turnSpanFor(st.messages, props.messageId) : 0,
-          cacheHitRate: core.cacheHitRate(totals),
-          completed: Boolean(props.completed)
-        };
-        if (!dc.shouldShowSummary(payload)) return null;
-        return renderFooter(view, {
+      const input = core.finite(props.inputTokens);
+      const output = core.finite(props.outputTokens);
+      const reasoning = core.finite(props.reasoningTokens);
+      const cacheRead = core.finite(props.cacheReadTokens);
+      const cacheWrite = core.finite(props.cacheWriteTokens);
+      const totals = {
+        input,
+        output,
+        reasoning,
+        cacheRead,
+        cacheWrite,
+        total: input + output + reasoning + cacheRead + cacheWrite
+      };
+      const payload = {
+        session: false,
+        totals,
+        cost: core.finite(props.cost),
+        requests: core.finite(props.steps),
+        durationMs: st && st.loaded ? dc.turnSpanFor(st.messages, props.messageId) : 0,
+        cacheHitRate: core.cacheHitRate(totals),
+        completed: Boolean(props.completed)
+      };
+      if (!dc.shouldShowSummary(payload)) return null;
+      return renderFooter(
+        view,
+        {
           payload,
           sessionId: props.sessionId,
           messageId: props.messageId
-        });
-      });
+        },
+        version
+      );
     }
   });
   pillContribution = ctx.AddComposerPill({
@@ -1437,8 +1464,7 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
       if (!sum) return null;
       if (!(sum.totals.total > 0 || sum.cost > 0)) return null;
       const opts = viewOptions();
-      const vm = dc.visibleModel(sum, opts);
-      return { label: dc.lineText(vm), title: opts.copy.sessionBreakdown + " \xB7 " + opts.copy.session };
+      return { label: dc.pillLabel(sum, opts), title: opts.copy.sessionBreakdown + " \xB7 " + opts.copy.session };
     },
     renderMenu(view, props) {
       const sid = props.sessionId;
@@ -1454,7 +1480,7 @@ var desktop_default = import_plugin.default.defineWindow((ctx) => {
         if (!current || !current.summary) return null;
         const opts = viewOptions();
         const cm = dc.cardModel(current.summary, opts);
-        return cardNode(cm, "card:summary");
+        return cardNode(cm, "card:summary", "menu");
       });
     }
   });
