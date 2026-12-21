@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.4.0 — 2026-12-20
+
+- **Rebuilt on the OpenCode Desktop 2.6 GUI plugin API (contract 1.22).** The plugin is now a GUI window plugin:
+  `gui/plugin.toml` (id `token-usage-gui`, name `Token Usage`, `capabilities = ["network"]`, `[[stores]] name="fx"`)
+  plus `gui/init.js`, a single-file CommonJS bundle built from `src/desktop.ts` by esbuild and committed.
+  `./gui-experimental` now exports `./gui/plugin.toml`; `files` ships `index.js`, `gui`, READMEs, CHANGELOG and
+  LICENSE only — `dist/` and `assets/` are no longer published.
+- **Per-turn footer is a host slot.** `defineWindow` + `ctx.AddSlot` registers `turn-footer` at
+  `session.message.footer`. Desktop renders it once per turn and passes the turn aggregate
+  (`inputTokens`, `outputTokens`, `reasoningTokens`, `cacheReadTokens`, `cacheWriteTokens`, `cost`, `steps`,
+  `completed`) computed within the same user input / note boundary. The plugin displays those numbers and no
+  longer splits turns itself, watches the DOM, or runs a 60 Hz animation/sampling loop.
+- **Details card is a host tooltip.** Hover opens the `ui.tooltip` card (composition bar, six-cell metric grid,
+  request count, wall time, exchange-rate line); the ⓘ button pins it and clicking ⓘ again unpins it.
+  `popoverSide` (`"left"` default / `"right"`) selects the tooltip side. No body portal, z-index override,
+  selector, `MutationObserver` or `requestAnimationFrame`.
+- **Session summary is a composer pill.** `ctx.AddComposerPill` shows the `Session · …` line above the composer
+  once usage exists; clicking it opens the session details card in a host menu overlay. Token totals come from the
+  session ledger (`GET /api/session/{id}` `tokens` plus child-session `tokens`), cost prefers Desktop's live
+  session cost (including subagents) with fallback to `info.cost` + child costs. Turns, requests and wall time come
+  from the loaded transcript; the card shows `loaded` when pagination, child enumeration or the ledger is
+  incomplete.
+- **Data through the v2 server HTTP API.** Messages are paged with `GET /api/session/{id}/message?limit=200&order=desc`
+  and `cursor.next` (up to 5 pages); direct child sessions are enumerated with
+  `GET /api/session?parentID={id}&limit=200` (up to 6 pages); session info comes from `GET /api/session/{id}`. Refresh is
+  driven by whitelisted `session.*` events (throttled 400 ms per session), with backoff retries at 2 s / 5 s /
+  15 s / 60 s and a refresh when the server connection returns. After the initial full load, refresh fetches only
+  the latest page and merges by id, falling back to a full reload on a detected gap or revert.
+- **Exchange rate through the host `Http` service.** Manual `usdToCny: 6.68` remains the offline default. With
+  `usdToCny: "auto"`, the plugin declares `network`, fetches `open.er-api.com` daily via host `Http`, caches the
+  rate for 24 hours in the plugin store `fx`, and falls back to the cached or manual rate.
+- **Removed options.** `animate`, `refreshMode`, `sampleMs`, `smoothMs`, `refreshMs` and `tweenMs` are removed /
+  ignored as of 0.4.0. Kept: `compact`, `detailed`, `showCost`, `popoverSide`, `currency`, `usdToCny`.
+- **Removed the Electron `.cjs` build and DOM injection.** Requires OpenCode Desktop 2.6+; developed and verified
+  on Desktop 2.6.6 (Windows 11). On first run the new API asks for confirmation (capabilities shown, files pinned
+  by SHA-256; changing files asks again). Upgrade from 0.3.x by replacing the plugin directory, deleting the old
+  `dist/`, and reloading in Desktop.
+- **74 tests** (36 in `test/core.test.cjs`, 38 in `test/desktop-core.test.cjs`). CI runs `npm run check`
+  (build + typecheck + tests) and `git diff --exit-code -- gui`.
+
 ## 0.3.1 — 2026-10-30
 
 - **The composer dock is now always the session summary.** One "Session" capsule above the input shows the

@@ -4,8 +4,8 @@
 
 ## Test
 
-- [ ] `npm run check` passes (build + 45 tests)
-- [ ] `dist/gui-experimental.cjs` is rebuilt and committed if `src/` changed
+- [ ] `npm run check` passes (build + typecheck + 74 tests)
+- [ ] `gui/init.js` is rebuilt and committed if `src/` changed
 
 ## UI changes
 
@@ -13,4 +13,4 @@
 
 ## Compatibility
 
-<!-- Desktop version tested, OS, and whether the change touches the DOM selector in src/gui.cjs. -->
+<!-- Desktop version tested, OS, and whether the change touches gui/plugin.toml or the slot/composer-pill API in src/desktop.ts. -->

@@ -1,19 +1,21 @@
 name: Bug report
-description: Something is broken, missing, or the footer landed in the wrong place.
+description: Something is broken, missing, or the token footer / session pill looks wrong.
 title: "[bug] "
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the report. The plugin injects a footer into the desktop UI, so the app version and a screenshot
-        are usually what make a fix possible. Please do not paste API keys or full session transcripts.
+        Thanks for the report. The plugin renders a per-turn footer through the Desktop `session.message.footer`
+        slot and a session summary pill above the composer, so the app version, plugin version and a screenshot are
+        usually what make a fix possible. Please confirm the plugin is enabled and reloaded in
+        **Settings → Extensions → Plugins** first, and do not paste API keys or full session transcripts.
 
   - type: input
     id: opencode-version
     attributes:
       label: OpenCode version
-      description: Desktop app version, e.g. 2.2.3. If you know the CLI version too, add it.
-      placeholder: "2.2.3"
+      description: Desktop app version, e.g. 2.6.6 (2.6+ is required). If you know the CLI version too, add it.
+      placeholder: "2.6.6"
     validations:
       required: true
 
@@ -29,8 +31,8 @@ body:
     id: plugin-version
     attributes:
       label: Plugin version or commit
-      description: The version shown in the footer/README, or the commit installed from GitHub.
-      placeholder: "0.3.1"
+      description: The plugin version from the README/package, or the commit installed from GitHub.
+      placeholder: "0.4.0"
     validations:
       required: true
 
@@ -80,8 +82,9 @@ body:
     attributes:
       label: Logs or screenshot
       description: |
-        A screenshot of the turn and the capsule helps most. Relevant lines from
-        `~/.local/share/opencode/log/opencode.log` (search for `token-usage-gui`) are also useful.
+        A screenshot of the turn footer / details card or the composer pill helps most. Relevant lines from
+        `~/.local/share/opencode/log/opencode.log` (search for `token-usage-gui`) are also useful; please mention
+        whether the plugin is enabled and reloaded in Settings → Extensions → Plugins.
       render: text
     validations:
       required: false
@@ -91,5 +94,5 @@ body:
     attributes:
       label: Desktop app
       options:
-        - label: I am using OpenCode Desktop V2 (not the TUI).
+        - label: I am using OpenCode Desktop 2.6+ (not the TUI).
           required: true
